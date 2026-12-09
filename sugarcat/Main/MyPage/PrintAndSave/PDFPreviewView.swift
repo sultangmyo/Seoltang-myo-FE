@@ -4,8 +4,9 @@ struct PDFPreviewView: View {
     let catName: String
     let records: [CatRecordRow]
     let isMonthly: Bool
-    @State private var isShareSheetPresented = false
     @State private var generatedPDFURL: URL?
+    @State private var isGeneratingPDF = false
+    @State private var didFailToGeneratePDF = false
     @Environment(\.dismiss) var dismiss
 
     private let pdfPageWidth: CGFloat = 595
@@ -40,22 +41,24 @@ struct PDFPreviewView: View {
 
             Spacer()
 
-            Button("PDF 출력") {
-             //pdf generate 에 전달
-                let tableWidth = pdfPageWidth - (pdfHorizontalPadding * 2)
-                let pages = pdfRecordGroups.map { records in
-                    AnyView(recordTable(records: records, width: tableWidth))
-                }
-
-                if let url = PDFGenerator.generatePDF(
-                    pages: pages,
-                    fileName: "\(catName)_기록지"
-                ) {
-                    self.generatedPDFURL = url
-                    self.isShareSheetPresented = true
+            Group {
+                if let generatedPDFURL {
+                    ShareLink(item: generatedPDFURL) {
+                        Text("PDF 출력")
+                    }
+                } else {
+                    Button(didFailToGeneratePDF ? "PDF 다시 만들기" : "PDF 출력") {
+                        preparePDF()
+                    }
                 }
             }
-            .buttonStyle(OnboardingButtonStyle(isValid: true, isLoading: false))
+            .buttonStyle(
+                OnboardingButtonStyle(
+                    isValid: generatedPDFURL != nil || didFailToGeneratePDF,
+                    isLoading: isGeneratingPDF
+                )
+            )
+            .disabled(isGeneratingPDF)
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
         }
@@ -73,11 +76,31 @@ struct PDFPreviewView: View {
                 Text("인쇄 및 저장").bold()
             }
         }
-        .sheet(isPresented: $isShareSheetPresented) {
-            if let url = generatedPDFURL {
-                ShareSheet(items: [url])
+        .task {
+            if generatedPDFURL == nil {
+                preparePDF()
             }
         }
+    }
+
+    @MainActor
+    private func preparePDF() {
+        guard !isGeneratingPDF else { return }
+
+        isGeneratingPDF = true
+        didFailToGeneratePDF = false
+
+        let tableWidth = pdfPageWidth - (pdfHorizontalPadding * 2)
+        let pages = pdfRecordGroups.map { records in
+            AnyView(recordTable(records: records, width: tableWidth))
+        }
+
+        generatedPDFURL = PDFGenerator.generatePDF(
+            pages: pages,
+            fileName: "\(catName)_기록지"
+        )
+        didFailToGeneratePDF = generatedPDFURL == nil
+        isGeneratingPDF = false
     }
 
     private var pdfRecordGroups: [[CatRecordRow]] {
@@ -229,7 +252,6 @@ struct PDFPreviewView: View {
         }
     }
 }
-
 // MARK: - Preview
 #Preview {
     // 더미 데이터
@@ -250,12 +272,4 @@ struct PDFPreviewView: View {
     return NavigationStack {
         PDFPreviewView(catName: "나비", records: dummyRecords, isMonthly: true)
     }
-}
-
-struct ShareSheet: UIViewControllerRepresentable {
-    var items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        return UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
